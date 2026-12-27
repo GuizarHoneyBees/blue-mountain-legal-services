@@ -1,3 +1,3 @@
 # Blue Mountain Legal Services — Website Preview
 
-Staging preview build. Contact details, service area, credentials, and request form routing are placeholders pending final confirmation.
+Staging preview build (`v3`) with client contact details, service area, and turnaround times applied. Online request form routing pending final confirmation.
