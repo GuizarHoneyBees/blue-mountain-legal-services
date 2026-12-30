@@ -188,6 +188,7 @@
   input:focus,select:focus,textarea:focus{outline:2px solid var(--accent);outline-offset:1px;border-color:var(--accent)}
   form.intake .actions{display:flex;gap:14px;flex-wrap:wrap;margin-top:26px}
   form.intake [aria-invalid="true"]{border-color:#9b2c2c;box-shadow:0 0 0 1px #9b2c2c}
+  .field-error{margin:6px 0 0;font-size:14px;line-height:1.4;color:#9b2c2c}
   .notice{display:none;margin-top:24px;border:1px solid var(--accent);background:var(--paper-deep);padding:18px 20px;color:var(--ink-soft);font-size:15px;line-height:1.6}
   .notice.show{display:block}
   .notice strong{color:var(--ink)}
@@ -642,25 +643,33 @@
   }
   function validate(){
     var problems = [];
-    function check(id, bad, text){
+    function check(id, bad, text, hint){
       var field = document.getElementById(id);
       if (bad) {
         problems.push(text);
+        clearProblem(field);
+        var note = document.createElement('p');
+        note.id = id + 'Error';
+        note.className = 'field-error';
+        note.textContent = hint;
+        field.parentNode.appendChild(note);
         field.setAttribute('aria-invalid', 'true');
-        field.setAttribute('aria-describedby', 'notice');
+        field.setAttribute('aria-describedby', note.id);
       } else {
         clearProblem(field);
       }
     }
-    check('fName', !value('fName'), 'your name');
-    check('fContact', !canReply(value('fContact')), 'a full phone number or email');
-    check('fDocs', !value('fDocs'), 'the documents or the person to locate');
-    check('fDeadline', !value('fDeadline') || value('fDeadline') < today(), 'a deadline of today or later');
+    check('fName', !value('fName'), 'your name', 'Enter your name.');
+    check('fContact', !canReply(value('fContact')), 'a full phone number or email', 'Enter a full phone number or email.');
+    check('fDocs', !value('fDocs'), 'the documents or the person to locate', 'Enter the documents or the person to locate.');
+    check('fDeadline', !value('fDeadline') || value('fDeadline') < today(), 'a deadline of today or later', 'Choose today or a later date.');
     return problems;
   }
   function clearProblem(field){
     field.removeAttribute('aria-invalid');
     field.removeAttribute('aria-describedby');
+    var note = document.getElementById(field.id + 'Error');
+    if (note) note.remove();
   }
   function focusProblem(){ form.querySelector('[aria-invalid="true"]').focus(); }
   form.addEventListener('input', function(event){ clearProblem(event.target); });
