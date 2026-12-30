@@ -60,10 +60,16 @@ export default {
       if (text) lines.push(`${label}: ${text}`);
     }
 
+    // The same checks as the page: a way to reply, and a deadline that hasn't passed.
+    // Two days of slack, because this clock runs on UTC and a deadline counts from midnight.
+    const contact = data.contact.trim();
+    const reachable = /[^\s@]+@[^\s@]+\.[^\s@]{2,}/.test(contact) || contact.replace(/\D/g, '').length >= 10;
+    const deadline = Date.parse(data.deadline.trim());
+    if (!reachable || !(deadline >= Date.now() - 2 * 86400000)) return reply(400, false);
+
     // Sends from the account's own workers.dev address, so no domain setup is needed.
     const sender = env.SEND_FROM ||
       `requests@${new URL(request.url).hostname.split('.').slice(1).join('.')}`;
-    const contact = data.contact.trim();
     const message = {
       to: env.SEND_TO,
       from: { email: sender, name: 'Blue Mountain website' },

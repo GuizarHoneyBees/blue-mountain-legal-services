@@ -187,6 +187,7 @@
   textarea{min-height:104px;resize:vertical;line-height:1.55}
   input:focus,select:focus,textarea:focus{outline:2px solid var(--accent);outline-offset:1px;border-color:var(--accent)}
   form.intake .actions{display:flex;gap:14px;flex-wrap:wrap;margin-top:26px}
+  form.intake [aria-invalid="true"]{border-color:#9b2c2c;box-shadow:0 0 0 1px #9b2c2c}
   .notice{display:none;margin-top:24px;border:1px solid var(--accent);background:var(--paper-deep);padding:18px 20px;color:var(--ink-soft);font-size:15px;line-height:1.6}
   .notice.show{display:block}
   .notice strong{color:var(--ink)}
@@ -524,7 +525,7 @@
           <button class="btn navy" type="submit" id="sendBtn">Send Request</button>
           <button class="btn ghost" type="button" id="copyBtn">Copy Details</button>
         </div>
-        <div class="notice" id="notice" role="status" aria-live="polite"></div>
+        <div class="notice" id="notice" tabindex="-1" role="status" aria-live="polite"></div>
         <p class="form-note">We&rsquo;ll text or email you back.</p>
       </form>
     </div>
@@ -614,6 +615,7 @@
   var FORM_ENDPOINT = '';
   var form = document.getElementById('intakeForm');
   var sendBtn = document.getElementById('sendBtn');
+  var sending = false;
   var notice = document.getElementById('notice');
   function value(id){ return document.getElementById(id).value.trim(); }
   function buildSummary(){
@@ -630,20 +632,46 @@
     if (value('fNotes')) lines.push('Notes: ' + value('fNotes'));
     return lines.join('\n');
   }
-  function validate(){
-    var missing = [];
-    if (!value('fName')) missing.push('your name');
-    if (!value('fContact')) missing.push('a phone number or email');
-    if (!value('fDocs')) missing.push('the documents or the person to locate');
-    if (!value('fDeadline')) missing.push('your deadline');
-    return missing;
+  /* An email address, or a phone number with at least 10 digits. The form-worker applies the same rule. */
+  function canReply(text){
+    return /[^\s@]+@[^\s@]+\.[^\s@]{2,}/.test(text) || text.replace(/\D/g, '').length >= 10;
   }
+  function today(){
+    var d = new Date();
+    return d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2) + '-' + ('0' + d.getDate()).slice(-2);
+  }
+  function validate(){
+    var problems = [];
+    function check(id, bad, text){
+      var field = document.getElementById(id);
+      if (bad) {
+        problems.push(text);
+        field.setAttribute('aria-invalid', 'true');
+        field.setAttribute('aria-describedby', 'notice');
+      } else {
+        clearProblem(field);
+      }
+    }
+    check('fName', !value('fName'), 'your name');
+    check('fContact', !canReply(value('fContact')), 'a full phone number or email');
+    check('fDocs', !value('fDocs'), 'the documents or the person to locate');
+    check('fDeadline', !value('fDeadline') || value('fDeadline') < today(), 'a deadline of today or later');
+    return problems;
+  }
+  function clearProblem(field){
+    field.removeAttribute('aria-invalid');
+    field.removeAttribute('aria-describedby');
+  }
+  function focusProblem(){ form.querySelector('[aria-invalid="true"]').focus(); }
+  form.addEventListener('input', function(event){ clearProblem(event.target); });
   function showNotice(html){ notice.innerHTML = html; notice.classList.add('show'); }
   form.addEventListener('submit', function(event){
     event.preventDefault();
+    if (sending) return;
     var missing = validate();
     if (missing.length) {
       showNotice('<strong>Almost there.</strong> Please add ' + missing.join(', ') + ', then send the request again.');
+      focusProblem();
       return;
     }
     if (!FORM_ENDPOINT) { showNotSent(); return; }
@@ -653,7 +681,8 @@
     }
     var controller = new AbortController();
     var timer = setTimeout(function(){ controller.abort(); }, 20000);
-    sendBtn.disabled = true;
+    sending = true;
+    sendBtn.setAttribute('aria-disabled', 'true');
     sendBtn.textContent = 'Sending\u2026';
     fetch(FORM_ENDPOINT, {
       method: 'POST',
@@ -666,8 +695,10 @@
       showNotice('<strong>Your request has been sent.</strong> We\u2019ll text or email you back. If it is urgent, call <a href="tel:+15098544922">509-854-4922</a>.');
     }).catch(showNotSent).then(function(){
       clearTimeout(timer);
-      sendBtn.disabled = false;
+      sending = false;
+      sendBtn.removeAttribute('aria-disabled');
       sendBtn.textContent = 'Send Request';
+      notice.focus();
     });
   });
   function showNotSent(){
@@ -680,6 +711,7 @@
     var missing = validate();
     if (missing.length) {
       showNotice('<strong>Almost there.</strong> Please add ' + missing.join(', ') + ' before copying.');
+      focusProblem();
       return;
     }
     var summary = buildSummary();
