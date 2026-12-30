@@ -6,17 +6,13 @@ compatibility_date = "2026-12-01"
 [observability]
 enabled = false
 
-# Only this address can receive mail from the form. It must first be verified in
-# Cloudflare under Email Service > Destination Addresses.
+# Mail goes only to the SEND_TO secret, set in Cloudflare so the address stays out of this
+# public repository. It must be verified under Email Service > Destination Addresses.
 [[send_email]]
 name = "EMAIL"
-destination_address = "Vee@bmlegalservices.com"
 
 # At most 5 requests a minute from one visitor.
 [[ratelimits]]
 name = "LIMITER"
 namespace_id = "4101"
 simple = { limit = 5, period = 60 }
-
-[vars]
-SEND_TO = "Vee@bmlegalservices.com"
