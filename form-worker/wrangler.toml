@@ -1,0 +1,18 @@
+name = "blue-mountain-requests"
+main = "src/index.js"
+compatibility_date = "2026-12-01"
+
+# Requests are emailed and never stored or logged here.
+[observability]
+enabled = false
+
+# Mail goes only to the SEND_TO secret, set in Cloudflare so the address stays out of this
+# public repository. It must be verified under Email Service > Destination Addresses.
+[[send_email]]
+name = "EMAIL"
+
+# At most 5 requests a minute from one visitor.
+[[ratelimits]]
+name = "LIMITER"
+namespace_id = "4101"
+simple = { limit = 5, period = 60 }

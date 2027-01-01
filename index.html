@@ -177,8 +177,6 @@
   .request h2{font-family:var(--serif);font-weight:500;font-size:clamp(38px,4vw,52px);line-height:1.1;margin:16px 0 18px}
   .request h2 em{font-style:italic}
   .request .intro p{color:var(--ink-soft);margin:0 0 18px;max-width:440px}
-  .placeholder{border:1px dashed var(--accent);color:var(--ink-soft);background:var(--paper);padding:12px 14px;font-size:14px;line-height:1.55}
-  .placeholder strong{color:var(--ink)}
   form.intake{background:var(--paper);border:1px solid var(--hairline);padding:34px}
   form.intake .fields{display:grid;grid-template-columns:1fr 1fr;gap:20px}
   .field{display:flex;flex-direction:column;gap:7px}
@@ -189,6 +187,8 @@
   textarea{min-height:104px;resize:vertical;line-height:1.55}
   input:focus,select:focus,textarea:focus{outline:2px solid var(--accent);outline-offset:1px;border-color:var(--accent)}
   form.intake .actions{display:flex;gap:14px;flex-wrap:wrap;margin-top:26px}
+  form.intake [aria-invalid="true"]{border-color:#9b2c2c;box-shadow:0 0 0 1px #9b2c2c}
+  .field-error{margin:6px 0 0;font-size:14px;line-height:1.4;color:#9b2c2c}
   .notice{display:none;margin-top:24px;border:1px solid var(--accent);background:var(--paper-deep);padding:18px 20px;color:var(--ink-soft);font-size:15px;line-height:1.6}
   .notice.show{display:block}
   .notice strong{color:var(--ink)}
@@ -501,11 +501,8 @@
         <h2>Begin with the <em>essentials.</em></h2>
         <p>Four things are enough to open a file: your name, best contact, the documents or person to locate, and your deadline. Anything else can follow once we speak.</p>
         <p>Prefer to talk it through first? Text or call <a href="tel:+15098544922" style="color:var(--navy);font-weight:600">509-854-4922</a> or email <a href="mailto:Vee@bmlegalservices.com" style="color:var(--navy);font-weight:600">Vee@bmlegalservices.com</a>.</p>
-        <div class="placeholder"><strong>Preview form:</strong> Online submission is not wired yet. Use <strong>Prepare Request</strong> or <strong>Copy Details</strong> below, then paste into an email to <a href="mailto:Vee@bmlegalservices.com" style="color:inherit;font-weight:600">Vee@bmlegalservices.com</a> or call <a href="tel:+15098544922" style="color:inherit;font-weight:600">509-854-4922</a>.</div>
       </div>
-      <!-- TODO(v4): Route this form to email + SMS. It needs a form service, and the owner decision is still pending.
-           Do not wire any third-party service until that decision is made. Until then the form does not submit anywhere:
-           it only prepares the request so the visitor can copy it and email or text it. -->
+      <!-- Sends through form-worker/. Set FORM_ENDPOINT in the script below. -->
       <form class="intake" id="intakeForm" novalidate>
         <div class="fields">
           <div class="field"><label for="fName">Your Name</label><input id="fName" name="name" type="text" autocomplete="name" required /></div>
@@ -524,11 +521,12 @@
           <div class="field"><label for="fFirm">Firm or Agency <span class="opt">optional</span></label><input id="fFirm" name="firm" type="text" autocomplete="organization" /></div>
           <div class="field full"><label for="fNotes">Anything Else We Should Know <span class="opt">optional</span></label><textarea id="fNotes" name="notes" placeholder="Addresses on file, prior attempts, safety concerns, or court instructions."></textarea></div>
         </div>
+        <div hidden><label for="fWebsite">Leave this empty</label><input id="fWebsite" name="website" type="text" tabindex="-1" autocomplete="off" /></div>
         <div class="actions">
-          <button class="btn navy" type="submit">Prepare Request</button>
+          <button class="btn navy" type="submit" id="sendBtn">Send Request</button>
           <button class="btn ghost" type="button" id="copyBtn">Copy Details</button>
         </div>
-        <div class="notice" id="notice" role="status" aria-live="polite"></div>
+        <div class="notice" id="notice" tabindex="-1" role="status" aria-live="polite"></div>
         <p class="form-note">We&rsquo;ll text or email you back.</p>
       </form>
     </div>
@@ -614,7 +612,11 @@
       }
     });
   }
+  /* Address of the form-worker, e.g. https://blue-mountain-requests.NAME.workers.dev */
+  var FORM_ENDPOINT = '';
   var form = document.getElementById('intakeForm');
+  var sendBtn = document.getElementById('sendBtn');
+  var sending = false;
   var notice = document.getElementById('notice');
   function value(id){ return document.getElementById(id).value.trim(); }
   function buildSummary(){
@@ -631,42 +633,104 @@
     if (value('fNotes')) lines.push('Notes: ' + value('fNotes'));
     return lines.join('\n');
   }
-  function validate(){
-    var missing = [];
-    if (!value('fName')) missing.push('your name');
-    if (!value('fContact')) missing.push('a phone number or email');
-    if (!value('fDocs')) missing.push('the documents or the person to locate');
-    if (!value('fDeadline')) missing.push('your deadline');
-    return missing;
+  /* An email address, or a phone number with at least 10 digits. The form-worker applies the same rule. */
+  function canReply(text){
+    return /[^\s@]+@[^\s@]+\.[^\s@]{2,}/.test(text) || text.replace(/\D/g, '').length >= 10;
   }
+  function today(){
+    var d = new Date();
+    return d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2) + '-' + ('0' + d.getDate()).slice(-2);
+  }
+  function validate(){
+    var problems = [];
+    function check(id, bad, text, hint){
+      var field = document.getElementById(id);
+      if (bad) {
+        problems.push(text);
+        clearProblem(field);
+        var note = document.createElement('p');
+        note.id = id + 'Error';
+        note.className = 'field-error';
+        note.textContent = hint;
+        field.parentNode.appendChild(note);
+        field.setAttribute('aria-invalid', 'true');
+        field.setAttribute('aria-describedby', note.id);
+      } else {
+        clearProblem(field);
+      }
+    }
+    check('fName', !value('fName'), 'your name', 'Enter your name.');
+    check('fContact', !canReply(value('fContact')), 'a full phone number or email', 'Enter a full phone number or email.');
+    check('fDocs', !value('fDocs'), 'the documents or the person to locate', 'Enter the documents or the person to locate.');
+    check('fDeadline', !value('fDeadline') || value('fDeadline') < today(), 'a deadline of today or later', 'Choose today or a later date.');
+    return problems;
+  }
+  function clearProblem(field){
+    field.removeAttribute('aria-invalid');
+    field.removeAttribute('aria-describedby');
+    var note = document.getElementById(field.id + 'Error');
+    if (note) note.remove();
+  }
+  function focusProblem(){ form.querySelector('[aria-invalid="true"]').focus(); }
+  form.addEventListener('input', function(event){ clearProblem(event.target); });
   function showNotice(html){ notice.innerHTML = html; notice.classList.add('show'); }
   form.addEventListener('submit', function(event){
     event.preventDefault();
+    if (sending) return;
     var missing = validate();
     if (missing.length) {
-      showNotice('<strong>Almost there.</strong> Please add ' + missing.join(', ') + ', then prepare the request again.');
+      showNotice('<strong>Almost there.</strong> Please add ' + missing.join(', ') + ', then send the request again.');
+      focusProblem();
       return;
     }
-    var summary = buildSummary();
-    var pre = document.createElement('pre');
-    pre.textContent = summary;
-    showNotice('<strong>Your request is prepared, but it has not been sent.</strong> Copy the details below and email them to <a href="mailto:Vee@bmlegalservices.com">Vee@bmlegalservices.com</a> or call <a href="tel:+15098544922">509-854-4922</a>.');
-    notice.appendChild(pre);
+    if (!FORM_ENDPOINT) { showNotSent(); return; }
+    var data = {};
+    for (var k = 0; k < form.elements.length; k++) {
+      if (form.elements[k].name) data[form.elements[k].name] = form.elements[k].value;
+    }
+    var controller = new AbortController();
+    var timer = setTimeout(function(){ controller.abort(); }, 20000);
+    sending = true;
+    sendBtn.setAttribute('aria-disabled', 'true');
+    sendBtn.textContent = 'Sending\u2026';
+    fetch(FORM_ENDPOINT, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(data),
+      signal: controller.signal
+    }).then(function(response){
+      if (!response.ok) throw new Error('not sent');
+      form.reset();
+      showNotice('<strong>Your request has been sent.</strong> We\u2019ll text or email you back. If it is urgent, call <a href="tel:+15098544922">509-854-4922</a>.');
+    }).catch(showNotSent).then(function(){
+      clearTimeout(timer);
+      sending = false;
+      sendBtn.removeAttribute('aria-disabled');
+      sendBtn.textContent = 'Send Request';
+      notice.focus();
+    });
   });
+  function showNotSent(){
+    var pre = document.createElement('pre');
+    pre.textContent = buildSummary();
+    showNotice('<strong>We couldn\u2019t confirm that your request was sent.</strong> Copy the details below and email them to <a href="mailto:Vee@bmlegalservices.com">Vee@bmlegalservices.com</a> or call <a href="tel:+15098544922">509-854-4922</a>.');
+    notice.appendChild(pre);
+  }
   document.getElementById('copyBtn').addEventListener('click', function(){
     var missing = validate();
     if (missing.length) {
       showNotice('<strong>Almost there.</strong> Please add ' + missing.join(', ') + ' before copying.');
+      focusProblem();
       return;
     }
     var summary = buildSummary();
     function done(){ showNotice('<strong>Copied.</strong> Paste these details into an email to <a href="mailto:Vee@bmlegalservices.com">Vee@bmlegalservices.com</a> or call <a href="tel:+15098544922">509-854-4922</a>.'); }
     if (navigator.clipboard && navigator.clipboard.writeText) {
       navigator.clipboard.writeText(summary).then(done, function(){
-        showNotice('<strong>Copy was not available in this browser.</strong> Use Prepare Request and copy the details shown there.');
+        showNotice('<strong>Copy was not available in this browser.</strong> Please text or call <a href="tel:+15098544922">509-854-4922</a>.');
       });
     } else {
-      showNotice('<strong>Copy was not available in this browser.</strong> Use Prepare Request and copy the details shown there.');
+      showNotice('<strong>Copy was not available in this browser.</strong> Please text or call <a href="tel:+15098544922">509-854-4922</a>.');
     }
   });
 })();
